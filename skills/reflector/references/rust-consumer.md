@@ -35,17 +35,20 @@ Plus `Asset`, `PriceData`, and `Error` enums from the same docs page. Unused met
 ```rust
 use soroban_sdk::{contract, contractimpl, Address, Env, Symbol};
 
-use crate::reflector_pulse::{
-    Asset as ReflectorAsset, ReflectorPulseClient,
-};
+use crate::reflector::{Asset as ReflectorAsset, ReflectorClient};
 
 #[contract]
 pub struct MyContract;
 
 #[contractimpl]
 impl MyContract {
-    pub fn get_btc_price(e: Env, oracle: Address) -> Option<i128> {
-        let client = ReflectorPulseClient::new(&e, &oracle);
+    pub fn get_btc_price(e: Env) -> Option<i128> {
+        // Mainnet CEX/DEX oracle — see deployments.md for testnet ID
+        let oracle = Address::from_str(
+            &e,
+            "CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN",
+        );
+        let client = ReflectorClient::new(&e, &oracle);
         let asset = ReflectorAsset::Other(Symbol::new(&e, "BTC"));
 
         let quote = client.lastprice(&asset)?;
@@ -78,20 +81,30 @@ if let Some(recent) = records {
 
 ## Per-feed asset encoding (public Pulse)
 
-Asset key style depends on **which oracle** you call, not just mainnet vs testnet. See [deployments.md](deployments.md) for contract IDs.
+Asset key style depends on **which oracle** you call, not just mainnet vs testnet. See [deployments.md](deployments.md) for all contract IDs.
+
+Use the SAC **contract ID** (`C…`) on DEX feeds, never the classic issuer `G…` address. Match what `assets()` returns.
 
 ### DEX feed — `Asset::Stellar(C…)` (SAC address)
 
 ```rust
-// Testnet: Stellar Testnet DEX — XLM on testnet
-let oracle = Address::from_str(&e, "CA2NWEPNC6BD5KELGJDVWWTXUE7ASDKTNQNL6DN3TGBVWFEWSVVGMUAF");
+// Mainnet: Stellar Pubnet DEX — XLM
+let oracle = Address::from_str(&e, "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M");
 let client = ReflectorClient::new(&e, &oracle);
+let xlm = ReflectorAsset::Stellar(Address::from_str(
+    &e,
+    "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+));
+let recent = client.lastprice(&xlm);
+
+// Testnet: Stellar Testnet DEX — XLM on testnet (different oracle, different C-address)
+let oracle = Address::from_str(&e, "CA2NWEPNC6BD5KELGJDVWWTXUE7ASDKTNQNL6DN3TGBVWFEWSVVGMUAF");
 let xlm = ReflectorAsset::Stellar(Address::from_str(
     &e,
     "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
 ));
 
-// Testnet: Pubnet DEX feed — AQUA on pubnet (different oracle, different C-address)
+// Testnet: Pubnet DEX feed (on testnet) — AQUA on pubnet
 let oracle = Address::from_str(&e, "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP");
 let aqua = ReflectorAsset::Stellar(Address::from_str(
     &e,
@@ -99,29 +112,35 @@ let aqua = ReflectorAsset::Stellar(Address::from_str(
 ));
 ```
 
-Use the SAC **contract ID** (`C…`), never the classic issuer `G…` address. Match what `assets()` returns.
-
 ### CEX/DEX feed — `Asset::Other(Symbol)`
 
 ```rust
-// Testnet external CEX & DEX
-let oracle = Address::from_str(&e, "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63");
+// Mainnet external CEX & DEX
+let oracle = Address::from_str(&e, "CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN");
 let client = ReflectorClient::new(&e, &oracle);
 let btc = ReflectorAsset::Other(Symbol::new(&e, "BTC"));
 let recent = client.lastprice(&btc);
+
+// Testnet external CEX & DEX
+let oracle = Address::from_str(&e, "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63");
+let btc = ReflectorAsset::Other(Symbol::new(&e, "BTC"));
 ```
 
 ### FX feed — `Asset::Other(Symbol)`
 
 ```rust
-// Testnet foreign exchange rates
-let oracle = Address::from_str(&e, "CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W");
+// Mainnet foreign exchange rates
+let oracle = Address::from_str(&e, "CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC");
 let client = ReflectorClient::new(&e, &oracle);
 let gbp = ReflectorAsset::Other(Symbol::new(&e, "GBP"));
 let recent = client.lastprice(&gbp);
+
+// Testnet foreign exchange rates
+let oracle = Address::from_str(&e, "CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W");
+let gbp = ReflectorAsset::Other(Symbol::new(&e, "GBP"));
 ```
 
-Mainnet uses the same encoding pattern with mainnet contract IDs from [deployments.md](deployments.md).
+CEX/DEX and FX use the same `Asset::Other(Symbol)` encoding on mainnet and testnet; only the oracle contract ID changes.
 
 ## Beam — reads require caller + XRF auth
 

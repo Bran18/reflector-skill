@@ -12,11 +12,13 @@ Public Pulse feeds share the same consumer interface. Official docs name the Rus
 
 ### Mainnet (3 feeds)
 
-| Feed | Contract ID | Base (typical) | Asset key style |
-|------|-------------|----------------|-----------------|
-| Stellar Pubnet DEX | `CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M` | USDC | `Asset::Stellar(C…)` SAC addresses |
-| External CEXs & DEXs | `CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN` | USD | `Asset::Other(Symbol)` e.g. `BTC` |
-| Fiat exchange rates | `CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC` | USD | `Asset::Other(Symbol)` e.g. `GBP`, `EUR` |
+| Feed | Contract ID | Example asset | Asset key |
+|------|-------------|---------------|-----------|
+| Stellar Pubnet DEX | `CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M` | XLM on pubnet | `Asset::Stellar("CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA")` |
+| External CEXs & DEXs | `CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN` | BTC | `Asset::Other(Symbol::new(&e, "BTC"))` |
+| Fiat exchange rates | `CBKGPWGKSKZF52CFHMTRR23TBWTPMRDIYZ4O2P5VS65BMHYH4DXMCJZC` | GBP | `Asset::Other(Symbol::new(&e, "GBP"))` |
+
+Base assets: Pubnet DEX quotes in **USDC**; CEX/DEX and FX quote in **USD**. Call `base()` and `decimals()` on the oracle you use.
 
 ### Testnet (4 feeds)
 
