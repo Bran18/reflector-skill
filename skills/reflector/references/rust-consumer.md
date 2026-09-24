@@ -1,12 +1,34 @@
 # Rust consumer contracts
 
-Integrate Reflector from a Soroban contract by copying the official `#[contractclient]` trait from [reflector-contract](https://github.com/reflector-network/reflector-contract#usage) into your project.
+Integrate Reflector from a Soroban contract by copying the official `#[contractclient]` trait from [reflector-contract](https://github.com/reflector-network/reflector-contract#usage) or the [docs interface](https://reflector.network/docs/interface) into your project.
 
 ## Setup
 
-1. Add `reflector_pulse.rs` or `reflector_beam.rs` with the trait + `Asset`, `PriceData`, `Error` types
-2. Import the generated client: `ReflectorPulseClient` or `ReflectorBeamClient`
+1. Add `reflector.rs` (docs name) or `reflector_pulse.rs` with the trait + `Asset`, `PriceData`, `Error` types
+2. Import the generated client — docs use **`ReflectorClient`**; the contract repo uses **`ReflectorPulseClient`**. Same interface, different `name` in `#[contractclient(name = "...")]`. Pick one name and stay consistent.
 3. Pass the oracle contract address at runtime or as a constant (verify on [deployments.md](deployments.md))
+
+### Public Pulse trait (from docs — save as `reflector.rs`)
+
+```rust
+#[soroban_sdk::contractclient(name = "ReflectorClient")]
+pub trait Contract {
+    fn base() -> Asset;
+    fn assets() -> Vec<Asset>;
+    fn decimals() -> u32;
+    fn price(asset: Asset, timestamp: u64) -> Option<PriceData>;
+    fn lastprice(asset: Asset) -> Option<PriceData>;
+    fn prices(asset: Asset, records: u32) -> Option<Vec<PriceData>>;
+    fn resolution() -> u32;
+    fn history_retention_period() -> Option<u64>;
+    fn last_timestamp() -> u64;
+    fn version() -> u32;
+    fn extend_asset_ttl(sponsor: Address, asset: Asset);
+    fn expires(asset: Asset) -> Option<u64>;
+}
+```
+
+Plus `Asset`, `PriceData`, and `Error` enums from the same docs page. Unused methods can be removed from the trait.
 
 ## Pulse — read latest price
 
@@ -54,17 +76,52 @@ if let Some(recent) = records {
 }
 ```
 
-## Pulse — Stellar on-chain asset
+## Per-feed asset encoding (public Pulse)
+
+Asset key style depends on **which oracle** you call, not just mainnet vs testnet. See [deployments.md](deployments.md) for contract IDs.
+
+### DEX feed — `Asset::Stellar(C…)` (SAC address)
 
 ```rust
-let usdc_sac = Address::from_str(
+// Testnet: Stellar Testnet DEX — XLM on testnet
+let oracle = Address::from_str(&e, "CA2NWEPNC6BD5KELGJDVWWTXUE7ASDKTNQNL6DN3TGBVWFEWSVVGMUAF");
+let client = ReflectorClient::new(&e, &oracle);
+let xlm = ReflectorAsset::Stellar(Address::from_str(
     &e,
-    "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", // use actual SAC C… address
-);
-let asset = ReflectorAsset::Stellar(usdc_sac);
+    "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+));
+
+// Testnet: Pubnet DEX feed — AQUA on pubnet (different oracle, different C-address)
+let oracle = Address::from_str(&e, "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP");
+let aqua = ReflectorAsset::Stellar(Address::from_str(
+    &e,
+    "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK",
+));
 ```
 
-For Pubnet DEX Pulse, resolve the SAC contract ID (not issuer G-address) and match what `assets()` returns.
+Use the SAC **contract ID** (`C…`), never the classic issuer `G…` address. Match what `assets()` returns.
+
+### CEX/DEX feed — `Asset::Other(Symbol)`
+
+```rust
+// Testnet external CEX & DEX
+let oracle = Address::from_str(&e, "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63");
+let client = ReflectorClient::new(&e, &oracle);
+let btc = ReflectorAsset::Other(Symbol::new(&e, "BTC"));
+let recent = client.lastprice(&btc);
+```
+
+### FX feed — `Asset::Other(Symbol)`
+
+```rust
+// Testnet foreign exchange rates
+let oracle = Address::from_str(&e, "CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W");
+let client = ReflectorClient::new(&e, &oracle);
+let gbp = ReflectorAsset::Other(Symbol::new(&e, "GBP"));
+let recent = client.lastprice(&gbp);
+```
+
+Mainnet uses the same encoding pattern with mainnet contract IDs from [deployments.md](deployments.md).
 
 ## Beam — reads require caller + XRF auth
 
