@@ -1,7 +1,7 @@
 ---
 name: reflector
 description: >-
-  Guides integration with Reflector Network, the Stellar price oracle (Pulse,
+  Guides integration with Reflector, the Stellar price oracle (Pulse,
   Beam, Flare, DAO, XRF). Use when building or reviewing Stellar contracts or
   dapps that need price feeds, lastprice/lastPrice, SEP-40, @reflector/contract-client,
   PulseClient/BeamClient, Flare webhooks, or when the user mentions reflector.network.
@@ -9,7 +9,7 @@ user-invocable: true
 argument-hint: "[reflector task]"
 ---
 
-# Reflector Network
+# Reflector
 
 Procedural guidance for integrating [Reflector](https://reflector.network) — decentralized price oracles on Stellar. Reflector nodes agree off-chain and write into SEP-40-compatible oracle contracts; consumer contracts and dapps **read** that on-chain state.
 

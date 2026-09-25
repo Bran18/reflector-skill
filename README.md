@@ -1,6 +1,6 @@
 # Reflector Agent Skill
 
-Agent Skill for integrating with [Reflector Network](https://reflector.network) — the decentralized price oracle for Stellar.
+Agent Skill for integrating with [Reflector](https://reflector.network) — the decentralized price oracle for Stellar.
 
 Teaches coding agents how to consume Pulse and Beam oracles, use `@reflector/contract-client`, handle SEP-40 price feeds safely, and apply official DeFi integration patterns.
 
