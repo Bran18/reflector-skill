@@ -8,7 +8,7 @@
 
 ## Pulse oracles (SEP-40, free reads)
 
-Public Pulse feeds share the same consumer interface. Official docs name the Rust client **`ReflectorClient`**; the reflector-contract repo also exports `ReflectorPulseClient` — same methods, different generated name.
+The public Pulse price queries use the same asset and price types. Rust examples use either `ReflectorClient` or `ReflectorPulseClient` as the generated client name. For sponsorship writes, check the [deployed interface](rust-consumer.md#setup).
 
 ### Mainnet (3 feeds)
 

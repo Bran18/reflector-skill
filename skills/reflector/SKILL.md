@@ -34,22 +34,22 @@ Read this file first, then open **only** the reference that matches the task.
 | Product | Use when | Cost |
 |---------|----------|------|
 | **Pulse** | Public 5-minute feeds; free on-chain reads | Someone must sponsor feed TTL (`extend_asset_ttl`) |
-| **Beam** | Faster, flexible feeds; consumer contract prepays | XRF burned per read via `track` + `caller` |
+| **Beam** | Faster feeds with time-limited access per consumer and asset | A sponsor prepays XRF via `track`. Price reads authenticate the caller. |
 | **Flare** | Off-chain alerts when price moves or on heartbeat | XRF subscription balance |
 | **DAO** | Cluster governance, operator rewards | Not needed for normal feed consumption |
 
-Both Pulse and Beam implement [SEP-40](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0040.md). Interface details differ slightly (Beam adds `caller` on reads).
+Pulse implements the SEP-40 price queries. Beam adds a `caller` argument to `price`, `lastprice`, and `prices`. [SEP-40](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0040.md)
 
 ## Hard rules
 
 1. **Never invent contract IDs.** Use [references/deployments.md](references/deployments.md), then confirm on [reflector.network/pulse](https://reflector.network/pulse) or Stellar oracle-providers docs. IDs can change.
 2. **Match network, feed type, and data source.** Public Pulse has **four testnet feeds** (including Stellar Testnet DEX) but only **three mainnet feeds**. Pick: Pubnet DEX, Testnet DEX, CEX/DEX, or FX — each has a different contract ID. Wrong oracle → `None` / `AssetMissing`.
 3. **Encode assets per feed type.** DEX feeds (Pubnet or Testnet) use `Asset::Stellar(C…)` SAC addresses. CEX/DEX and FX feeds use `Asset::Other(Symbol)` e.g. `BTC`, `GBP`. Pubnet AQUA on the testnet Pubnet-DEX oracle uses a **pubnet** `C…` address, not a testnet one. Always call `assets()` and match exactly.
-4. **Treat missing prices as failure.** `None` / `undefined` from `lastprice` / `lastPrice` means no usable quote (missing or stale). Do not proceed with `.unwrap()` in production paths.
-5. **Check staleness.** Compare `PriceData.timestamp` to ledger time. Default resolution is **300 seconds** (5 minutes). Reject quotes older than your protocol's threshold before liquidation, mint, or burn.
+4. **Handle missing quotes.** If `lastprice` / `lastPrice` returns `None` / `undefined`, skip the price-dependent action or propagate an error.
+5. **Validate returned quotes.** Require a positive price and a timestamp within the protocol's freshness window at the current ledger time. Pulse's default resolution is **300 seconds**. See the [developer safeguards](references/architecture.md#consumer-safeguards) for critical operations.
 6. **Use `decimals()`.** Prices are `i128` integers: `actual = price / 10^decimals`. Live Pulse feeds often use **14** decimals — do not assume 7. Use checked math; watch i128 overflow.
 7. **JS reads simulate.** `PulseClient` / `BeamClient` read methods call Soroban RPC `simulateTransaction`. Provide `rpcUrl`, `contractId`, `publicKey`. Signing is only required for writes (`extendAssetTtl`, `track`, Flare, DAO).
-8. **Prefer official clients.** `@reflector/contract-client` for JS; copy `#[contractclient]` traits for Rust. Docs name it `ReflectorClient`; the contract repo uses `ReflectorPulseClient` — same interface, pick one generated name.
+8. **Match the client to the deployment.** Use `@reflector/contract-client` for JS or a Soroban `#[contractclient]` trait for Rust. Check the deployed contract spec when selecting write signatures, especially for Pulse sponsorship.
 
 ## Routing
 
@@ -71,8 +71,13 @@ Both Pulse and Beam implement [SEP-40](https://github.com/stellar/stellar-protoc
 let client = ReflectorClient::new(&e, &oracle_address);
 // CEX/DEX feed: Asset::Other(Symbol). DEX feed: Asset::Stellar(sac_c_address).
 let asset = ReflectorAsset::Other(Symbol::new(&e, "BTC"));
-let quote = client.lastprice(&asset);
-// Validate: quote.is_some(), timestamp fresh, then use quote.unwrap().price with client.decimals()
+// Inside a function returning Option. Here the protocol accepts two feed intervals.
+let quote = client.lastprice(&asset)?;
+let age = e.ledger().timestamp().checked_sub(quote.timestamp)?;
+if quote.price <= 0 || age > u64::from(client.resolution()) * 2 {
+    return None;
+}
+Some((quote.price, client.decimals()))
 ```
 
 Feed matrix and per-network asset keys: [references/deployments.md](references/deployments.md).
@@ -89,7 +94,7 @@ const client = new PulseClient({
 });
 
 const decimals = await client.decimals();
-const data = await client.lastPrice("BTC"); // undefined if stale/missing
+const data = await client.lastPrice("BTC"); // Check presence and timestamp before use.
 ```
 
 See [references/js-client.md](references/js-client.md) for env setup and [reflector-market-board](https://github.com/Bran18/reflector-market-board) for a working Next.js demo.

@@ -4,7 +4,7 @@ Load this file only when the task involves off-chain price alerts (Flare) or clu
 
 ## Flare — price subscriptions
 
-Flare sends **webhook POST notifications** when a subscribed price pair moves beyond a threshold or on a heartbeat interval. Includes on-chain proof.
+Flare nodes send signed webhook POST notifications when a subscribed price pair moves beyond a threshold or its heartbeat interval elapses.
 
 ```typescript
 import { FlareClient } from "@reflector/contract-client";
@@ -30,9 +30,13 @@ const sub = await flare.createSubscription({
 ### Available tickers
 
 ```typescript
-await flare.getAvailableReflectorTickers("pubnet");    // live Stellar markets
-await flare.getAvailableReflectorTickers("exchanges"); // external markets
+import { getAvailableReflectorTickers } from "@reflector/contract-client";
+
+await getAvailableReflectorTickers("pubnet");    // live Stellar markets
+await getAvailableReflectorTickers("exchanges"); // external markets
 ```
+
+Import the helper directly from the package. [SDK implementation](https://github.com/reflector-network/contract-client-js/blob/master/src/flare/flare-tickers.js)
 
 ### Subscription lifecycle
 
@@ -52,7 +56,7 @@ await flare.getAvailableReflectorTickers("exchanges"); // external markets
 {
   "update": {
     "contract": "C…",
-    "events": 1,
+    "events": ["<base64 event hash>"],
     "event": {
       "subscription": "34",
       "base": { "source": "pubnet", "asset": "USDC" },
@@ -69,16 +73,15 @@ await flare.getAvailableReflectorTickers("exchanges"); // external markets
 }
 ```
 
-- `price` / `prevPrice`: integers scaled by `10^decimals`
-- `signature`: produced by `verifier` node key over `root` — verify before trusting
-- `timestamp` in event: **milliseconds**
+`events` contains the ordered event hashes for the batch. The batch shares one `root`. The event timestamp is in **milliseconds**. Keep both prices as integer strings until the signature has been verified.
 
-### Webhook handler checklist
+### Webhook verification
 
-1. Verify signature against Reflector verifier key
-2. Parse prices with `decimals` (bigint, not float)
-3. Idempotency — nodes may retry; dedupe by `root` or event hash
-4. HTTPS endpoint only; respond quickly (async processing)
+1. Match `update.contract` and `update.event.subscription` to the expected contract and subscription. Check that `verifier` belongs to the trusted Reflector cluster for that deployment.
+2. Use the node's serialization of the **entire received `update` object**, including `contract`, `events`, `event`, and `root`. The signed bytes are UTF-8 encoded `JSON.stringify(sortObjectKeys(update))`, using Reflector's `sortObjectKeys` from `@reflector/reflector-shared`. Verify the base64-decoded signature with the verifier's Stellar public key. [Official sender](https://github.com/reflector-network/reflector-node/blob/5ba2358604018461bd6e572ec0ad8969c247b0eb/src/domain/runners/subscriptions-runner.js#L195) · [Reference verifier](https://github.com/reflector-network/reflector-node/blob/5ba2358604018461bd6e572ec0ad8969c247b0eb/tests/e2e/lib/subscription.js#L80)
+3. Deduplicate verified deliveries per event. For example, persist a unique key consisting of the contract ID and the hash of the canonical event. Multiple nodes can deliver the same event, and different subscriptions can share a batch root. Parse `price` and `prevPrice` with `BigInt` and apply `decimals` before acting. [Event hashing and batching](https://github.com/reflector-network/reflector-node/blob/5ba2358604018461bd6e572ec0ad8969c247b0eb/src/domain/subscriptions/subscriptions-processor.js#L51)
+
+Use an HTTPS endpoint and acknowledge delivery once the verified event is durably queued.
 
 ### Encryption helpers
 
@@ -169,4 +172,4 @@ await dao.setDeposit(
 
 Mainnet SAC address: see [deployments.md](deployments.md) (verify live).
 
-Used for: Beam read fees, Flare subscriptions, Pulse TTL extension, DAO ballot deposits. Spent XRF is burned.
+XRF funds Beam access purchases, Flare subscription balances, Pulse feed extensions, and DAO ballot deposits.

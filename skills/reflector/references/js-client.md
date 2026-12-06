@@ -42,7 +42,7 @@ const [decimals, base, assets, resolution, lastTs] = await Promise.all([
 ]);
 
 const data = await client.lastPrice("BTC");
-// undefined if stale/missing — handle explicitly
+// Handle undefined, then compare data.timestamp (bigint seconds) with ledger time.
 ```
 
 ### Environment variables
@@ -91,7 +91,7 @@ function formatPrice(value: bigint, decimals: number): string {
 
 | Method | Description |
 |--------|-------------|
-| `lastPrice(asset[, caller])` | Latest price; `undefined` if stale |
+| `lastPrice(asset[, caller])` | Latest available quote or `undefined`. Check the returned timestamp. |
 | `price(asset, timestamp[, caller])` | Price at timestamp (seconds) |
 | `prices(asset, records[, caller])` | Last N records (max 20) |
 | `base()` | Base asset |
@@ -101,10 +101,21 @@ function formatPrice(value: bigint, decimals: number): string {
 | `lastTimestamp()` | Last update (seconds) |
 | `historyRetentionPeriod()` | Retention (seconds) |
 | `expires(asset)` | Feed expiration (seconds) |
+| `feeConfig()` | Fee token address and daily rate when configured |
 
-Beam: every read needs `caller` (defaults to `publicKey`). Requires `signTransaction` for writes and tracked access.
+On Beam, the optional `caller` applies to the three price queries and defaults to `publicKey`. Metadata reads use the same arguments as Pulse.
 
-Pulse-specific: `estimateRetentionCost(period)`, `extendAssetTtl(sponsor, asset, amount)` (write).
+### Pulse sponsorship
+
+`estimateRetentionCost(period)` takes seconds as a `bigint` and returns a `[feeToken, amount]` tuple. On a client configured for writes, pass the estimated amount in the fee token's smallest units. The result is the asset's new expiration in Unix seconds. Match the client to the [deployment's contract spec](rust-consumer.md#setup). [Official SDK types](https://github.com/reflector-network/contract-client-js/blob/master/src/index.d.ts)
+
+```typescript
+const [feeToken, amount] = await pulse.estimateRetentionCost(86_400n);
+if (feeToken !== expectedFeeToken || amount > sponsorBudget) {
+  throw new Error("Pulse sponsorship quote exceeds budget or uses an unexpected token");
+}
+const expiresAt = await pulse.extendAssetTtl(sponsor, asset, amount);
+```
 
 ## Writes
 
@@ -151,15 +162,18 @@ Mark server-only modules (`import "server-only"`) when env vars must not leak to
 import { BeamClient } from "@reflector/contract-client";
 
 const beam = new BeamClient({
-  publicKey: consumerContractAdmin, // or invoking account
+  publicKey: sponsor, // signs the purchase
   rpcUrl,
   contractId: BEAM_ORACLE_ID,
   signTransaction,
 });
 
-// Consumer contract must be tracked on the Beam oracle first
-await beam.track(sponsor, consumerAddress, ["BTC"], amount);
+// Purchase access for this consumer. The sponsor pays once for this period.
+const expirations = await beam.track(sponsor, consumerAddress, ["BTC"], amount);
+const access = await beam.trackedUntil(consumerAddress, ["BTC"]);
 const price = await beam.lastPrice("BTC", consumerAddress);
 ```
+
+Each expiration corresponds to the asset at the same index. `trackedUntil` returns `0n` for an untracked non-base asset. On-chain price reads require the caller's authorization and active access for that asset. [Beam contract](https://github.com/reflector-network/reflector-contract/blob/master/beam-contract/src/lib.rs)
 
 See [flare-dao.md](flare-dao.md) for Flare and DAO clients.

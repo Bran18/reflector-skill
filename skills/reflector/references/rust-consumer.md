@@ -1,14 +1,18 @@
 # Rust consumer contracts
 
-Integrate Reflector from a Soroban contract by copying the official `#[contractclient]` trait from [reflector-contract](https://github.com/reflector-network/reflector-contract#usage) or the [docs interface](https://reflector.network/docs/interface) into your project.
-
 ## Setup
 
-1. Add `reflector.rs` (docs name) or `reflector_pulse.rs` with the trait + `Asset`, `PriceData`, `Error` types
-2. Import the generated client — docs use **`ReflectorClient`**; the contract repo uses **`ReflectorPulseClient`**. Same interface, different `name` in `#[contractclient(name = "...")]`. Pick one name and stay consistent.
-3. Pass the oracle contract address at runtime or as a constant (verify on [deployments.md](deployments.md))
+Select the feed in [deployments.md](deployments.md). Inspect the interface for its contract ID and network before generating bindings or copying a trait.
 
-### Public Pulse trait (from docs — save as `reflector.rs`)
+```sh
+stellar contract info interface --network "$NETWORK" --contract-id "$ORACLE_ID" --output rust
+```
+
+Use the matching `Asset` enum and `PriceData` struct from that spec. The client name is local to the consumer. The snippets below use `ReflectorClient` for Pulse.
+
+### Pulse consumer trait
+
+The website's example omits the amount and return value for `extend_asset_ttl`. The mainnet external CEX/DEX Pulse contract takes `(sponsor, asset, amount)` and returns the new expiration in Unix seconds. A read-only consumer can omit sponsorship methods from its trait. [Website example](https://reflector.network/docs/interface) · [Pulse implementation](https://github.com/reflector-network/reflector-contract/blob/master/pulse-contract/src/lib.rs#L120)
 
 ```rust
 #[soroban_sdk::contractclient(name = "ReflectorClient")]
@@ -23,12 +27,13 @@ pub trait Contract {
     fn history_retention_period() -> Option<u64>;
     fn last_timestamp() -> u64;
     fn version() -> u32;
-    fn extend_asset_ttl(sponsor: Address, asset: Asset);
+    fn estimate_retention_cost(period: u64) -> (Address, i128);
+    fn extend_asset_ttl(sponsor: Address, asset: Asset, amount: i128) -> u64;
     fn expires(asset: Asset) -> Option<u64>;
 }
 ```
 
-Plus `Asset`, `PriceData`, and `Error` enums from the same docs page. Unused methods can be removed from the trait.
+The estimate returns the fee token address and the amount needed for the requested extension in seconds. Use the target contract’s error definitions when decoding failures.
 
 ## Pulse — read latest price
 
@@ -52,32 +57,22 @@ impl MyContract {
         let asset = ReflectorAsset::Other(Symbol::new(&e, "BTC"));
 
         let quote = client.lastprice(&asset)?;
-        let decimals = client.decimals();
 
         // Validate staleness before using in critical logic
         let max_age = client.resolution() as u64 * 2;
         let now = e.ledger().timestamp();
-        if now.saturating_sub(quote.timestamp) > max_age {
+        if quote.price <= 0 || now.checked_sub(quote.timestamp)? > max_age {
             return None;
         }
 
-        Some(quote.price) // divide by 10^decimals for human amount
+        Some(quote.price) // scaled by 10^client.decimals()
     }
 }
 ```
 
-## Pulse — historical / TWAP
+## Pulse price history
 
-```rust
-let records = client.prices(&asset, &5); // up to 20 records
-if let Some(recent) = records {
-    let mut sum: i128 = 0;
-    for r in recent.iter() {
-        sum += r.price;
-    }
-    let twap = sum / (recent.len() as i128);
-}
-```
+Use `price(asset, timestamp)` for a given time or `prices(asset, records)` for a recent window (request up to 20). Validate the returned timestamps, spacing and window coverage before averaging. The [peg example](examples.md#algorithmic-stablecoin-peg-maintenance) checks five consecutive observations.
 
 ## Per-feed asset encoding (public Pulse)
 
@@ -142,79 +137,21 @@ let gbp = ReflectorAsset::Other(Symbol::new(&e, "GBP"));
 
 CEX/DEX and FX use the same `Asset::Other(Symbol)` encoding on mainnet and testnet; only the oracle contract ID changes.
 
-## Beam — reads require caller + XRF auth
+## Beam prepaid access
 
-Beam `lastprice` takes `caller: Address` (the consuming contract). XRF is burned from the caller's authorized balance.
-
-```rust
-use soroban_sdk::{
-    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    symbol_short, Address, Env, Vec,
-};
-
-// Before invoking Beam read methods:
-fn authorize_beam_spend(
-    e: &Env,
-    beam: &ReflectorBeamClient,
-    xrf: Address, // XRF SAC from deployments.md
-    periods: u32,
-) {
-    let cost = beam.estimate_cost(&periods);
-    let invocation = InvokerContractAuthEntry::Contract(SubContractInvocation {
-        context: ContractContext {
-            contract: xrf,
-            fn_name: symbol_short!("burn"),
-            args: Vec::from_array(
-                e,
-                [
-                    e.current_contract_address().to_val(),
-                    cost.into_val(e),
-                ],
-            ),
-        },
-        sub_invocations: Vec::new(e),
-    });
-    e.authorize_as_current_contract(Vec::from_array(e, [invocation]));
-}
-
-// Then (pass XRF address from deployments.md):
-authorize_beam_spend(&e, &beam_client, xrf_address, 1);
-let quote = beam_client.lastprice(
-    &e.current_contract_address(),
-    &asset,
-);
-```
-
-Consumer must have active `track` subscription on the Beam oracle for the asset. Check `tracked_until(consumer, assets)`.
-
-## Safe math
+A sponsor calls `track(sponsor, consumer, assets, amount)` to burn XRF and buy access time. Beam splits the payment across the selected assets and returns one expiration timestamp per asset, in seconds. Renew by calling `track` again. For a sponsoring contract, authorize the fee-token burn during this purchase. [Beam sponsorship and authorization example](https://github.com/reflector-network/reflector-contract#reflectorbeam-contract)
 
 ```rust
-// Convert token amount to base value — check overflow
-let value = asset_amount
-    .checked_mul(quote.price)?
-    .checked_div(10i128.pow(decimals))?;
+// Inside the consumer contract. The sponsor has already tracked this address.
+let consumer = e.current_contract_address();
+let quote = beam_client.lastprice(&consumer, &asset)?;
 ```
 
-Never use unchecked arithmetic for collateral, liquidation, or mint amounts.
+The three price queries authenticate the caller and check access to the requested asset. Reading the oracle's base asset requires caller authorization but is exempt from tracking. Use `tracked_until(consumer, assets)` to inspect access, and `fee_config()` to discover the fee token and daily rate. Feed metadata such as `decimals()` takes no caller. [Beam interface](https://github.com/reflector-network/reflector-contract/blob/master/beam-contract/src/lib.rs) · [Access rules](https://github.com/reflector-network/reflector-contract/blob/master/beam-contract/src/access.rs)
 
-## Interface summary (Pulse)
+## Valuation
 
-| Method | Returns |
-|--------|---------|
-| `base()` | Base `Asset` |
-| `assets()` | `Vec<Asset>` |
-| `decimals()` | `u32` |
-| `lastprice(asset)` | `Option<PriceData>` |
-| `price(asset, timestamp)` | `Option<PriceData>` |
-| `prices(asset, records)` | `Option<Vec<PriceData>>` |
-| `resolution()` | `u32` (seconds) |
-| `history_retention_period()` | `Option<u64>` |
-| `last_timestamp()` | `u64` |
-| `expires(asset)` | `Option<u64>` |
-| `extend_asset_ttl(sponsor, asset)` | extends feed (write) |
-
-Beam adds `caller` to read methods and `estimate_cost(periods)`.
+A raw token balance has its own decimal scale. Multiplying by the oracle price and dividing by the token's scale gives value in the oracle's base currency at the oracle's precision. For example, two whole tokens priced at 1.50 USD each give 3.00 USD at that precision. Use checked powers, multiplication, and division. See [DeFi integration patterns](examples.md) for comparisons and rounding.
 
 ## Testing
 
